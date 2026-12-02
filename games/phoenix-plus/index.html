@@ -398,6 +398,35 @@ const G = {
   save: loadSave()
 };
 
+/* ---------- settings (mobile controls, old-school LCD) ---------- */
+const SETTINGS_KEY = 'phoenixplus3.settings.v1';
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null'); } catch (e) { return null; }
+}
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ mobile: G.mobileOn, oldSchool: G.oldSchool }));
+  } catch (e) {}
+}
+(function initSettings() {
+  const s = loadSettings();
+  const coarse = (window.matchMedia && matchMedia('(pointer:coarse)').matches) || ('ontouchstart' in window);
+  G.mobileOn = s && typeof s.mobile === 'boolean' ? s.mobile : !!coarse;
+  G.oldSchool = !!(s && s.oldSchool);
+})();
+function toggleMobile() {
+  G.mobileOn = !G.mobileOn;
+  saveSettings();
+  SFX.menu();
+  toast('MOBILE CONTROLS ' + (G.mobileOn ? 'ON' : 'OFF'), 1.1);
+}
+function toggleOldSchool() {
+  G.oldSchool = !G.oldSchool;
+  saveSettings();
+  SFX.menu();
+  toast('OLD SCHOOL ' + (G.oldSchool ? 'ON' : 'OFF'), 1.1);
+}
+
 const PLAYER_START = { x: VW / 2, y: VH - 66 };
 
 function newPlayer(o) {
@@ -452,7 +481,13 @@ function startWave(level) {
   G.level = level;
   G.bullets = []; G.ebullets = []; G.enemies = []; G.pickups = []; G.parts = [];
   G.boss = null;
-  G.wave = { t: 0, fireT: 1.2, diveT: 1.6, drift: 0, cleared: false, boss: false, banner: 2.0 };
+  const plan = wavePlan(level);
+  G.wave = {
+    t: 0, fireT: 1.2, diveT: 1.6, drift: 0, cleared: false, boss: false, banner: 2.0,
+    killed: 0,
+    quota: Math.min(120, Math.round(plan.cols * plan.rows * 1.5) + level * 6),
+    reinforceT: 1.2
+  };
 
   if (level % 5 === 0) {
     spawnBoss(level);
@@ -464,34 +499,74 @@ function startWave(level) {
   }
 }
 
+function wavePlan(level) {
+  return {
+    cols: clamp(6 + Math.floor(level / 3), 6, 9),
+    rows: clamp(3 + Math.floor(level / 4), 3, 5)
+  };
+}
+
 function spawnFormation(level) {
-  const rows = clamp(2 + Math.floor(level / 2), 3, 4);
-  const cols = 7;
-  const spacingX = 54, spacingY = 44;
+  const plan = wavePlan(level);
+  const cols = plan.cols, rows = plan.rows;
+  const spacingX = Math.min(54, (VW - 64) / (cols - 1));
+  const spacingY = 42;
   const baseX = (VW - (cols - 1) * spacingX) / 2;
-  const baseY = HUD_H + 56;
+  const baseY = HUD_H + 52;
   const d = diffCfg();
+  const hpMul = d.hp * (1 + (level - 1) * 0.11);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      // staggered types: front row scouts, back rows heavier as levels climb
+      // back rows are the heavies; gunners creep in as levels climb
       let type = 1;
       if (r === rows - 1) type = 3;
       else if (r === rows - 2) type = 2;
-      if (level >= 3 && (c + r) % 5 === 0) type = 4;
-      if (level >= 6 && (c * 3 + r) % 7 === 0) type = 3;
+      if (level >= 3 && Math.random() < 0.10 + level * 0.02) type = 4;
+      if (level >= 6 && Math.random() < 0.07 + level * 0.01) type = 3;
       const t = ENEMY_TYPES[type];
+      const hp = Math.round(t.hp * hpMul);
       G.enemies.push({
         type, spr: t.spr, color: t.color, accent: t.accent,
         col: c, row: r,
         x: baseX + c * spacingX, y: -60 - (r * 20 + c * 8),
         slotX: baseX + c * spacingX, slotY: baseY + r * spacingY,
         w: t.w, h: t.h,
-        hp: Math.round(t.hp * d.hp * (1 + (level - 1) * 0.08)),
-        maxhp: Math.round(t.hp * d.hp * (1 + (level - 1) * 0.08)),
+        hp: hp, maxhp: hp,
         state: 'enter', dt: 0, phase: rand(0, 6.28),
         flash: 0, fireT: rand(1.5, 6), dead: false
       });
     }
+  }
+}
+
+/* Streamers: enter from the top, weave down past the player, wrap around and
+   come back. They never join the formation, so a wave can keep feeding fresh
+   targets long after the opening grid is gone. */
+function spawnReinforcement(level) {
+  const plan = wavePlan(level);
+  const cols = Math.max(4, plan.cols - 1);
+  const spacingX = Math.min(58, (VW - 80) / (cols - 1));
+  const baseX = (VW - (cols - 1) * spacingX) / 2;
+  const d = diffCfg();
+  const hpMul = d.hp * (1 + (level - 1) * 0.11);
+  for (let c = 0; c < cols; c++) {
+    let type = 1;
+    if (Math.random() < 0.28 + level * 0.03) type = 2;
+    if (Math.random() < 0.10 + level * 0.02) type = 4;
+    if (Math.random() < 0.05 + level * 0.012) type = 3;
+    const t = ENEMY_TYPES[type];
+    const hp = Math.round(t.hp * hpMul);
+    const sx = baseX + c * spacingX;
+    G.enemies.push({
+      type, spr: t.spr, color: t.color, accent: t.accent,
+      col: c, row: 0,
+      x: sx, y: -50 - c * 24,
+      startX: sx, slotX: sx, slotY: HUD_H + 52,
+      w: t.w, h: t.h,
+      hp: hp, maxhp: hp,
+      state: 'swoop', dt: 0, phase: rand(0, 6.28),
+      flash: 0, fireT: rand(1.5, 6), dead: false
+    });
   }
 }
 
@@ -539,6 +614,7 @@ cv.addEventListener('pointerdown', e => {
   SFX.unlock();
   const p = toVirtual(e);
   if (G.state === 'playing' && p.y < HUD_H) { cycleWeapon(); return; }
+  if (G.state === 'playing' && !G.mobileOn) return;
   touchActive = true; touchX = p.x; touchY = p.y;
   onPointer(p);
 });
@@ -569,6 +645,8 @@ function onKey(k) {
     else if (k === '3') { SFX.select(); G.state = 'help'; }
     else if (k === '4' && G.save) { SFX.select(); resumeSave(); }
     else if (K === 'h') { SFX.select(); G.state = 'scores'; }
+    else if (K === 't') { toggleMobile(); }
+    else if (K === 'o') { toggleOldSchool(); }
     return;
   }
   if (S === 'diff') {
@@ -595,6 +673,13 @@ function onKey(k) {
   if (S === 'paused') {
     if (k === 'p' || k === 'P' || k === 'Escape') { G.paused = false; G.state = 'playing'; SFX.menu(); }
     else if (k === 'q' || k === 'Q') { saveAndExit(); }
+    else if (k === 't' || k === 'T') { toggleMobile(); }
+    else if (k === 'o' || k === 'O') { toggleOldSchool(); }
+    else if (k >= '1' && k <= '5') {
+      G.diff = +k - 1;
+      SFX.select();
+      toast('DIFFICULTY ' + DIFFS[G.diff].name, 1.1);
+    }
     return;
   }
   if (S === 'shop') {
@@ -644,8 +729,18 @@ function onPointer(p) {
   } else if (G.state === 'contact' || G.state === 'help' || G.state === 'scores') {
     if (p.y > VH - 70) { G.state = 'title'; SFX.menu(); }
   } else if (G.state === 'paused') {
-    if (p.y > 380 && p.y < 420) { G.paused = false; G.state = 'playing'; SFX.menu(); }
-    else if (p.y > 430 && p.y < 470) saveAndExit();
+    const hit = pauseRows().find(r => Math.abs(p.y - r.y) < 17 && p.x > 64 && p.x < VW - 64);
+    if (!hit) return;
+    if (hit.act === 'resume') { G.paused = false; G.state = 'playing'; SFX.menu(); }
+    else if (hit.act === 'save') saveAndExit();
+    else if (hit.act === 'diff') {
+      G.diff = (G.diff + 1) % DIFFS.length;
+      SFX.select();
+      toast('DIFFICULTY ' + DIFFS[G.diff].name, 1.1);
+    }
+    else if (hit.act === 'mobile') toggleMobile();
+    else if (hit.act === 'oldschool') toggleOldSchool();
+    else if (hit.act === 'sound') toggleSound();
   } else if (G.state === 'shop') {
     const top = 210;
     if (p.y > top && p.y < top + 7 * 46) {
@@ -928,7 +1023,7 @@ function updatePlayer(dt) {
   if (keys['ArrowUp'] || keys['w'] || keys['W']) dy -= 1;
   if (keys['ArrowDown'] || keys['s'] || keys['S']) dy += 1;
 
-  if (touchActive) {
+  if (touchActive && G.mobileOn) {
     // finger drag: ship chases the pointer, auto-fires while held
     const tx = clamp(touchX, 16, VW - 16);
     const ty = clamp(touchY, HUD_H + 60, VH - 24);
@@ -945,7 +1040,7 @@ function updatePlayer(dt) {
   if (p.shieldFx > 0) p.shieldFx -= dt;
   if (p.cool > 0) p.cool -= dt;
 
-  const firing = keys[' '] || keys['Enter'] || keys['z'] || keys['Z'] || touchActive;
+  const firing = keys[' '] || keys['Enter'] || keys['z'] || keys['Z'] || (touchActive && G.mobileOn);
   if (firing && p.cool <= 0) fire(p);
   updateHelpers(dt);
 }
@@ -1034,6 +1129,7 @@ function damageEnemy(e, dmg) {
   e.flash = 0.08;
   if (e.hp <= 0) {
     e.dead = true;
+    if (G.wave) G.wave.killed++;
     const t = ENEMY_TYPES[e.type];
     G.score += t.score;
     G.money += Math.round(t.money * diffCfg().money);
@@ -1080,6 +1176,13 @@ function updateEnemies(dt) {
       e.x = e.slotX + Math.sin(Math.PI * prog * 2 + e.phase) * 84;
       if (Math.random() < dt * 0.9) shootAt(e.x, e.y + 8, p.x, p.y, 210 * d.speed);
       if (prog >= 1) { e.state = 'form'; e.dt = 0; e.x = e.slotX; e.y = e.slotY; }
+    } else if (e.state === 'swoop') {
+      e.dt += dt;
+      const sp = (130 + G.level * 7) * d.speed * speedMul();
+      e.y += sp * dt;
+      e.x = clamp(e.startX + Math.sin(e.dt * 2.1 + e.phase) * 76, 18, VW - 18);
+      if (e.y > VH + 46) { e.y = -46; e.dt = 0; }
+      if (p && Math.random() < dt * 0.8) shootAt(e.x, e.y + 8, p.x, p.y, 200 * d.speed);
     }
 
     // body collision
@@ -1196,16 +1299,28 @@ function updateWave(dt) {
   }
 
   const alive = G.enemies.length;
-  if (alive === 0 && !w.cleared) {
+
+  // keep feeding streamers until the kill quota is met
+  if (w.killed < w.quota) {
+    w.reinforceT -= dt;
+    if (w.reinforceT <= 0 && alive <= 4) {
+      w.reinforceT = Math.max(0.5, 1.2 - G.level * 0.03);
+      spawnReinforcement(G.level);
+      SFX.tone({ type: 'triangle', f0: 300, f1: 900, dur: 0.22, vol: 0.04 });
+    }
+  }
+
+  if (w.killed >= w.quota && alive === 0 && !w.cleared) {
     w.cleared = true;
     nextLevel();
     return;
   }
 
-  // dive scheduler
+  // dive scheduler — tightens as the wave progresses
+  const pressure = 1 + (w.killed / Math.max(1, w.quota)) * 0.9;
   w.diveT -= dt;
   if (w.diveT <= 0 && alive > 0) {
-    w.diveT = diffCfg().dive / (1 + G.level * 0.04) * rand(0.7, 1.3);
+    w.diveT = diffCfg().dive / (1 + G.level * 0.04) / pressure * rand(0.7, 1.3);
     const formed = G.enemies.filter(e => e.state === 'form');
     if (formed.length) {
       const e = pick(formed);
@@ -1271,6 +1386,7 @@ function draw() {
   ctx.restore();
 
   drawScanlines();
+  if (G.oldSchool) applyLCD();
 }
 
 function drawStars() {
@@ -1426,9 +1542,14 @@ function drawHUD() {
   txt('MONEY', VW - 12, 18, { size: 9, color: 'rgba(255,209,102,.6)', align: 'right' });
   txt('$' + G.money, VW - 12, 38, { size: 17, color: '#ffd166', align: 'right', glow: 'rgba(255,209,102,.45)' });
 
-  // level
+  // level + wave progress
   txt('WAVE', VW / 2, 18, { size: 9, color: 'rgba(159,233,255,.55)', align: 'center' });
   txt(pad2(G.level), VW / 2, 38, { size: 17, color: '#eaffff', align: 'center' });
+  if (G.wave && !G.wave.boss) {
+    txt(G.wave.killed + '/' + G.wave.quota, VW / 2, 51, {
+      size: 8, align: 'center', color: 'rgba(159,233,255,.45)'
+    });
+  }
 
   // shields pips
   const p = G.player;
@@ -1492,6 +1613,9 @@ function drawTitle() {
     txt('PRESS 1', cx, rows[rows.length - 1].y + 58, { size: 11, align: 'center', color: 'rgba(159,233,255,.55)' });
   }
 
+  txt('T  MOBILE: ' + (G.mobileOn ? 'ON' : 'OFF') + '   ·   O  OLD SCHOOL: ' + (G.oldSchool ? 'ON' : 'OFF'), cx, VH - 74, {
+    size: 9, align: 'center', color: 'rgba(255,209,102,.6)'
+  });
   txt('ARROWS MOVE  ·  SPACE FIRE  ·  1-5 WEAPON  ·  P PAUSE', cx, VH - 54, {
     size: 9, align: 'center', color: 'rgba(159,233,255,.4)'
   });
@@ -1576,9 +1700,11 @@ function drawHelp() {
     ['SPACE / ENTER', 'FIRE WEAPON'],
     ['1 - 5', 'SELECT OWNED WEAPON'],
     ['C', 'CYCLE WEAPON'],
-    ['P', 'PAUSE'],
+    ['P', 'PAUSE + OPTIONS'],
     ['Q', 'SAVE + EXIT TO MENU'],
     ['M', 'SOUND ON / OFF'],
+    ['T', 'MOBILE CONTROLS ON / OFF'],
+    ['O', 'OLD SCHOOL LCD LOOK'],
     ['TOUCH', 'DRAG TO FLY, AUTO-FIRE']
   ];
   let y = 224;
@@ -1642,14 +1768,38 @@ function drawShop() {
   });
 }
 
+function pauseRows() {
+  return [
+    { y: 330, act: 'resume', label: 'P  RESUME', value: '' },
+    { y: 372, act: 'diff', label: 'DIFFICULTY  [1-5]', value: DIFFS[G.diff].name },
+    { y: 414, act: 'mobile', label: 'MOBILE CONTROLS  [T]', value: G.mobileOn ? 'ON' : 'OFF' },
+    { y: 456, act: 'oldschool', label: 'OLD SCHOOL  [O]', value: G.oldSchool ? 'ON' : 'OFF' },
+    { y: 498, act: 'sound', label: 'SOUND  [M]', value: SFX.muted ? 'OFF' : 'ON' },
+    { y: 540, act: 'save', label: 'Q  SAVE + EXIT', value: '' }
+  ];
+}
+
 function drawPause() {
-  ctx.fillStyle = 'rgba(3,6,12,.78)';
+  ctx.fillStyle = 'rgba(3,6,12,.88)';
   ctx.fillRect(0, 0, VW, VH);
-  txt('PAUSED', VW / 2, 340, { size: 34, align: 'center', color: '#eaffff', glow: 'rgba(110,231,255,.6)' });
-  txt('P — RESUME', VW / 2, 398, { size: 13, align: 'center', color: '#9fe9ff' });
-  txt('Q — SAVE + EXIT', VW / 2, 448, { size: 13, align: 'center', color: '#9fe9ff' });
-  txt('WAVE ' + G.level + '  ·  SCORE ' + pad6(G.score), VW / 2, 520, {
-    size: 11, align: 'center', color: 'rgba(159,233,255,.5)'
+  panel(52, 190, VW - 104, 396, { corners: true });
+  txt('PAUSED', VW / 2, 244, { size: 30, align: 'center', color: '#eaffff', glow: 'rgba(110,231,255,.6)' });
+  txt('WAVE ' + G.level + '  ·  SCORE ' + pad6(G.score), VW / 2, 272, {
+    size: 9.5, align: 'center', color: 'rgba(159,233,255,.5)'
+  });
+
+  for (const r of pauseRows()) {
+    txt(r.label, 80, r.y, { size: 11.5, color: r.act === 'resume' || r.act === 'save' ? '#9fe9ff' : '#cfeeff' });
+    if (r.value) {
+      txt(r.value, VW - 80, r.y, {
+        size: 11.5, align: 'right',
+        color: r.act === 'oldschool' && G.oldSchool ? '#ffd166' : '#8affc1'
+      });
+    }
+  }
+
+  txt('TAP A ROW  ·  1-5 SETS DIFFICULTY LIVE', VW / 2, 568, {
+    size: 8.5, align: 'center', color: 'rgba(159,233,255,.4)'
   });
 }
 
@@ -1752,6 +1902,45 @@ function drawScanlines() {
   ctx.fillRect(0, 0, cw, ch);
 }
 
+/* ---------- old-school TI-83 LCD filter ----------
+   Downsample the finished frame to 240x360, map luminance onto the four
+   shades of a TI-83 LCD (light paper, dark ink), then blow it back up with
+   smoothing off. Everything in the game is drawn on a dark background, so the
+   inversion is what sells it: dark playfield becomes pale LCD, neon becomes
+   dark ink. */
+const LCD_W = 240, LCD_H = 360;
+const LCD_PAL = [[42, 46, 38], [109, 115, 100], [168, 174, 155], [205, 210, 189]];
+const lcdCv = document.createElement('canvas');
+lcdCv.width = LCD_W; lcdCv.height = LCD_H;
+const lcdCtx = lcdCv.getContext('2d', { willReadFrequently: true });
+
+function applyLCD() {
+  lcdCtx.imageSmoothingEnabled = true;
+  lcdCtx.drawImage(cv, 0, 0, LCD_W, LCD_H);
+  const img = lcdCtx.getImageData(0, 0, LCD_W, LCD_H);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+    const v = 255 - lum;
+    const p = LCD_PAL[v < 40 ? 0 : v < 105 ? 1 : v < 175 ? 2 : 3];
+    d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
+  }
+  lcdCtx.putImageData(img, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(lcdCv, 0, 0, cw, ch);
+  ctx.imageSmoothingEnabled = true;
+  // faint pixel grid, like the LCD's dot matrix
+  ctx.globalAlpha = 0.10;
+  ctx.fillStyle = '#2a2e26';
+  const stepX = cw / LCD_W, stepY = ch / LCD_H;
+  if (stepX > 3) {
+    for (let x = 0; x < cw; x += stepX) ctx.fillRect(x, 0, 1, ch);
+    for (let y = 0; y < ch; y += stepY) ctx.fillRect(0, y, cw, 1);
+  }
+  ctx.globalAlpha = 1;
+}
+
 /* ============================================================================
    LOOP
    ========================================================================== */
@@ -1782,7 +1971,7 @@ SFX.startMusic();
 requestAnimationFrame(loop);
 
 // test hook (harmless in production)
-window.PP = { G, startWave, beginNewGame, buyItem, SHOP, SFX, toggleSound };
+window.PP = { G, startWave, beginNewGame, buyItem, SHOP, SFX, toggleSound, toggleMobile, toggleOldSchool, pauseRows, tap: (x, y) => onPointer({ x, y }) };
 </script>
 </body>
 </html>
