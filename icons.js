@@ -6,6 +6,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 const GAME_ICONS = {
+  "phoenix-plus": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21V10"/><path d="M12 10c-4 0-6-2-7-5 3 0 5 1 7 3 2-2 4-3 7-3-1 3-3 5-7 5z"/><path d="M9 16l-3 3M15 16l3 3"/><path d="M10 21h4"/></svg>`,
   "bug-war": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="6" r="2.5"/><path d="M10.5 4L9 1.5M13.5 4L15 1.5"/><ellipse cx="12" cy="14.5" rx="5" ry="6"/><path d="M12 10.5v8"/><path d="M7.2 11.5L3.5 9.5M6.9 15.5H3.5M8.2 18.8L5.5 21.5M16.8 11.5L20.5 9.5M17.1 15.5h3.4M15.8 18.8L18.5 21.5"/></svg>`,
 
   "arcade": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h2M7 13h2"/><circle cx="15" cy="11" r="1.5"/><path d="M15 13l2 2"/></svg>`,
