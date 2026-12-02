@@ -393,6 +393,7 @@ const G = {
   hi: loadScores(),
   menuSel: 0,
   shopSel: 0,
+  pauseSel: 0,
   titleT: 0,
   deathT: 0,
   save: loadSave()
@@ -422,6 +423,7 @@ function toggleMobile() {
 }
 function toggleOldSchool() {
   G.oldSchool = !G.oldSchool;
+  if (typeof lcdReady !== 'undefined') lcdReady = false; // no ghost trail from the previous look
   saveSettings();
   SFX.menu();
   toast('OLD SCHOOL ' + (G.oldSchool ? 'ON' : 'OFF'), 1.1);
@@ -640,21 +642,31 @@ function onKey(k) {
   if (K === 'm') { toggleSound(); return; }
 
   if (S === 'title') {
-    if (k === '1' || k === 'Enter') { SFX.select(); G.state = 'diff'; G.menuSel = G.diff; }
-    else if (k === '2') { SFX.select(); G.state = 'contact'; }
-    else if (k === '3') { SFX.select(); G.state = 'help'; }
-    else if (k === '4' && G.save) { SFX.select(); resumeSave(); }
-    else if (K === 'h') { SFX.select(); G.state = 'scores'; }
+    const rows = titleRows();
+    if (k === 'ArrowUp') { G.menuSel = (G.menuSel - 1 + rows.length) % rows.length; SFX.menu(); return; }
+    if (k === 'ArrowDown') { G.menuSel = (G.menuSel + 1) % rows.length; SFX.menu(); return; }
+    if (k === 'Enter') { SFX.select(); titleAct(rows[G.menuSel].act); return; }
+    if (k === '1') { SFX.select(); titleAct('new'); }
+    else if (k === '2') { SFX.select(); titleAct('contact'); }
+    else if (k === '3') { SFX.select(); titleAct('help'); }
+    else if (k === '4' && G.save) { SFX.select(); titleAct('continue'); }
+    else if (K === 'h') { SFX.select(); titleAct('scores'); }
     else if (K === 't') { toggleMobile(); }
     else if (K === 'o') { toggleOldSchool(); }
     return;
   }
   if (S === 'diff') {
+    if (k === 'ArrowUp') { G.diff = clamp(G.diff - 1, 0, 4); SFX.menu(); return; }
+    if (k === 'ArrowDown') { G.diff = clamp(G.diff + 1, 0, 4); SFX.menu(); return; }
+    if (k === 'Enter' || k === ' ') { SFX.select(); G.state = 'speed'; return; }
     if (k >= '1' && k <= '5') { G.diff = +k - 1; SFX.select(); G.state = 'speed'; }
-    else if (k === 'Escape') { G.state = 'title'; SFX.menu(); }
+    else if (k === 'Escape') { G.state = 'title'; G.menuSel = 0; SFX.menu(); }
     return;
   }
   if (S === 'speed') {
+    if (k === 'ArrowUp') { G.speedSel = clamp(G.speedSel - 1, 0, 4); SFX.menu(); return; }
+    if (k === 'ArrowDown') { G.speedSel = clamp(G.speedSel + 1, 0, 4); SFX.menu(); return; }
+    if (k === 'Enter' || k === ' ') { SFX.select(); beginNewGame(); return; }
     if (k >= '1' && k <= '5') { G.speedSel = +k - 1; SFX.select(); beginNewGame(); }
     else if (k === 'Escape') { G.state = 'diff'; SFX.menu(); }
     return;
@@ -672,6 +684,12 @@ function onKey(k) {
   }
   if (S === 'paused') {
     if (k === 'p' || k === 'P' || k === 'Escape') { G.paused = false; G.state = 'playing'; SFX.menu(); }
+    else if (k === 'ArrowUp') { G.pauseSel = (G.pauseSel - 1 + 6) % 6; SFX.menu(); }
+    else if (k === 'ArrowDown') { G.pauseSel = (G.pauseSel + 1) % 6; SFX.menu(); }
+    else if (k === 'Enter' || k === ' ') { pauseAct(pauseRows()[G.pauseSel].act); }
+    else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+      if (pauseRows()[G.pauseSel].act === 'diff') pauseAct('diff');
+    }
     else if (k === 'q' || k === 'Q') { saveAndExit(); }
     else if (k === 't' || k === 'T') { toggleMobile(); }
     else if (k === 'o' || k === 'O') { toggleOldSchool(); }
@@ -683,14 +701,19 @@ function onKey(k) {
     return;
   }
   if (S === 'shop') {
+    const max = SHOP.length;
+    if (k === 'ArrowUp') { G.shopSel = (G.shopSel - 1 + max + 1) % (max + 1); SFX.menu(); return; }
+    if (k === 'ArrowDown') { G.shopSel = (G.shopSel + 1) % (max + 1); SFX.menu(); return; }
+    if (k === 'Enter' || k === ' ') { shopAct(G.shopSel); return; }
     if (k >= '1' && k <= '7') buyItem(+k - 1);
-    else if (k === 'Enter' || k === ' ') { SFX.wave(); startWave(G.level + 1); G.state = 'playing'; }
+    else if (k === 'n' || k === 'N') { SFX.wave(); startWave(G.level + 1); G.state = 'playing'; }
     else if (k === 'Escape') saveAndExit();
     return;
   }
   if (S === 'gameover') {
     if (G.newHigh) return;
-    if (k === 'Enter' || k === ' ' || k === 'Escape') { G.state = 'title'; SFX.menu(); }
+    if (k === 'r' || k === 'R') { SFX.select(); beginNewGame(); return; }
+    if (k === 'Enter' || k === ' ' || k === 'Escape') { G.state = 'title'; G.menuSel = 0; SFX.menu(); }
     return;
   }
   if (S === 'nameentry') {
@@ -731,24 +754,18 @@ function onPointer(p) {
   } else if (G.state === 'paused') {
     const hit = pauseRows().find(r => Math.abs(p.y - r.y) < 17 && p.x > 64 && p.x < VW - 64);
     if (!hit) return;
-    if (hit.act === 'resume') { G.paused = false; G.state = 'playing'; SFX.menu(); }
-    else if (hit.act === 'save') saveAndExit();
-    else if (hit.act === 'diff') {
-      G.diff = (G.diff + 1) % DIFFS.length;
-      SFX.select();
-      toast('DIFFICULTY ' + DIFFS[G.diff].name, 1.1);
-    }
-    else if (hit.act === 'mobile') toggleMobile();
-    else if (hit.act === 'oldschool') toggleOldSchool();
-    else if (hit.act === 'sound') toggleSound();
+    pauseAct(hit.act);
   } else if (G.state === 'shop') {
     const top = 210;
-    if (p.y > top && p.y < top + 7 * 46) {
-      const i = Math.floor((p.y - top) / 46);
-      if (i >= 0 && i < 7) buyItem(i);
-    } else if (p.y > 620) { SFX.wave(); startWave(G.level + 1); G.state = 'playing'; }
+    const i = Math.floor((p.y - top) / 46);
+    if (p.y > top - 18 && p.y < top + 8 * 46 && i >= 0 && i <= SHOP.length) {
+      G.shopSel = i;
+      shopAct(i);
+    }
   } else if (G.state === 'gameover') {
-    if (!G.newHigh) { G.state = 'title'; SFX.menu(); }
+    if (G.newHigh) return;
+    if (p.y > 496 && p.y < 534) { SFX.select(); beginNewGame(); }
+    else if (p.y > 544 && p.y < 582) { G.state = 'title'; G.menuSel = 0; SFX.menu(); }
   } else if (G.state === 'nameentry') {
     const hit = nameKeyAt(p.x, p.y);
     if (hit) nameKey(hit);
@@ -766,6 +783,32 @@ function titleRows() {
   if (G.save) rows.push({ y: 498, act: 'continue', label: '4  CONTINUE  LV ' + G.save.level });
   rows.push({ y: G.save ? 540 : 498, act: 'scores', label: 'H  HIGH SCORES' });
   return rows;
+}
+
+function titleAct(act) {
+  if (act === 'new') { G.state = 'diff'; }
+  else if (act === 'contact') G.state = 'contact';
+  else if (act === 'help') G.state = 'help';
+  else if (act === 'continue') resumeSave();
+  else if (act === 'scores') G.state = 'scores';
+}
+
+function pauseAct(act) {
+  if (act === 'resume') { G.paused = false; G.state = 'playing'; SFX.menu(); }
+  else if (act === 'save') saveAndExit();
+  else if (act === 'diff') {
+    G.diff = (G.diff + 1) % DIFFS.length;
+    SFX.select();
+    toast('DIFFICULTY ' + DIFFS[G.diff].name, 1.1);
+  }
+  else if (act === 'mobile') toggleMobile();
+  else if (act === 'oldschool') toggleOldSchool();
+  else if (act === 'sound') toggleSound();
+}
+
+function shopAct(i) {
+  if (i < SHOP.length) buyItem(i);
+  else { SFX.wave(); startWave(G.level + 1); G.state = 'playing'; }
 }
 
 /* ============================================================================
@@ -853,7 +896,7 @@ const SHOP = [
 ];
 
 function shopStatus(item) {
-  const p = G.player;
+  const p = G.player || { helpers: 0, upgrades: 0, weaponMax: 1 };
   if (item.tag === 'shield') return 'ok';
   if (item.tag === 'helper') return p.helpers >= 2 ? 'max' : 'ok';
   if (item.tag === 'upgrade') return p.upgrades >= 5 ? 'max' : 'ok';
@@ -1360,9 +1403,10 @@ function draw() {
   const sh = G.shake;
   if (sh > 0) ctx.translate(rand(-sh, sh) * 0.5, rand(-sh, sh) * 0.5);
 
-  drawStars();
-
   const S = G.state;
+  // stars are a playfield detail; menu screens read cleaner on a flat LCD
+  if (S === 'playing' || S === 'dying' || S === 'paused' || S === 'shop' || S === 'gameover' || S === 'nameentry') drawStars();
+
   if (S === 'title') drawTitle();
   else if (S === 'diff') drawDiff();
   else if (S === 'speed') drawSpeed();
@@ -1425,7 +1469,7 @@ function drawPlayfield() {
     } else {
       ctx.strokeStyle = '#6ee7ff'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(u.x, u.y, 7, 0, 6.283); ctx.stroke();
-      ctx.fillStyle = '#6ee7ff'; ctx.fillRect(u.x - 1, u.y - 4, 2, 8);
+      ctx.fillStyle = '#9df3ff'; ctx.fillRect(u.x - 1, u.y - 4, 2, 8);
     }
     ctx.globalAlpha = 1;
   }
@@ -1536,35 +1580,35 @@ function drawHUD() {
   ctx.strokeStyle = 'rgba(110,225,255,.22)';
   ctx.beginPath(); ctx.moveTo(0, HUD_H - 0.5); ctx.lineTo(VW, HUD_H - 0.5); ctx.stroke();
 
-  txt('SCORE', 12, 18, { size: 9, color: 'rgba(159,233,255,.55)' });
+  txt('SCORE', 12, 18, { size: 10, color: 'rgba(159,233,255,.72)' });
   txt(pad6(G.score), 12, 38, { size: 17, color: '#eaffff', glow: 'rgba(110,231,255,.5)' });
 
-  txt('MONEY', VW - 12, 18, { size: 9, color: 'rgba(255,209,102,.6)', align: 'right' });
+  txt('MONEY', VW - 12, 18, { size: 10, color: 'rgba(255,209,102,.6)', align: 'right' });
   txt('$' + G.money, VW - 12, 38, { size: 17, color: '#ffd166', align: 'right', glow: 'rgba(255,209,102,.45)' });
 
   // level + wave progress
-  txt('WAVE', VW / 2, 18, { size: 9, color: 'rgba(159,233,255,.55)', align: 'center' });
+  txt('WAVE', VW / 2, 18, { size: 10, color: 'rgba(159,233,255,.72)', align: 'center' });
   txt(pad2(G.level), VW / 2, 38, { size: 17, color: '#eaffff', align: 'center' });
   if (G.wave && !G.wave.boss) {
     txt(G.wave.killed + '/' + G.wave.quota, VW / 2, 51, {
-      size: 8, align: 'center', color: 'rgba(159,233,255,.45)'
+      size: 8, align: 'center', color: 'rgba(159,233,255,.64)'
     });
   }
 
   // shields pips
   const p = G.player;
   const sy = HUD_H + 14;
-  txt('SHIELD', 12, sy, { size: 9, color: 'rgba(110,231,255,.6)' });
+  txt('SHIELD', 12, sy, { size: 10, color: 'rgba(110,231,255,.6)' });
   for (let i = 0; i < Math.max(G.shields, 0); i++) {
     ctx.fillStyle = i < 1 && G.shields === 1 ? '#ff8fb1' : '#6ee7ff';
     ctx.fillRect(62 + i * 9, sy - 8, 6, 8);
   }
   if (p) {
     txt('WPN ' + p.weapon + (p.upgrades ? ' +' + p.upgrades : ''), VW - 12, sy, {
-      size: 9, color: 'rgba(159,233,255,.6)', align: 'right'
+      size: 10, color: 'rgba(159,233,255,.6)', align: 'right'
     });
     if (p.helpers) {
-      txt('DRONE x' + p.helpers, VW / 2, sy, { size: 9, color: 'rgba(138,255,193,.7)', align: 'center' });
+      txt('DRONE x' + p.helpers, VW / 2, sy, { size: 10, color: 'rgba(138,255,193,.7)', align: 'center' });
     }
   }
 }
@@ -1596,35 +1640,42 @@ function drawTitle() {
 
   txt('PHOENIX', cx, 268, { size: 52, align: 'center', color: '#eaffff', glow: 'rgba(110,231,255,.75)', blur: 24, weight: 700 });
   txt('PLUS', cx, 314, { size: 30, align: 'center', color: '#ffd166', glow: 'rgba(255,209,102,.6)', blur: 16, weight: 700 });
-  txt('V 3.0  ·  TI-83 EDITION', cx, 338, { size: 10, align: 'center', color: 'rgba(159,233,255,.55)' });
+  txt('V 3.0  ·  TI-83 EDITION', cx, 338, { size: 10, align: 'center', color: 'rgba(159,233,255,.72)' });
 
   const rows = titleRows();
-  for (const r of rows) {
-    const isHi = (G.state === 'title' && G.save && r.act === 'continue');
+  rows.forEach((r, i) => {
+    const sel = i === G.menuSel;
+    const isHi = !!(G.save && r.act === 'continue');
+    if (sel) {
+      // inverse video, like a real TI cursor: solid bar, text punched out
+      ctx.fillStyle = '#9df3ff';
+      ctx.fillRect(70, r.y - 22, VW - 140, 33);
+      txt('\u25B8', 82, r.y, { size: 13, color: '#04070d' });
+    }
     txt(r.label, cx, r.y, {
       size: 15, align: 'center',
-      color: isHi ? '#ffd166' : '#cfeeff',
-      glow: isHi ? 'rgba(255,209,102,.4)' : null
+      color: sel ? '#04070d' : (isHi ? '#ffd166' : '#b9d7e6'),
+      glow: sel ? null : (isHi ? 'rgba(255,209,102,.4)' : null)
     });
-  }
+  });
 
   // blinking prompt
   if (Math.floor(t * 1.6) % 2 === 0) {
-    txt('PRESS 1', cx, rows[rows.length - 1].y + 58, { size: 11, align: 'center', color: 'rgba(159,233,255,.55)' });
+    txt('\u2191\u2193 + ENTER  OR  PRESS 1', cx, rows[rows.length - 1].y + 58, { size: 11, align: 'center', color: 'rgba(159,233,255,.72)' });
   }
 
   txt('T  MOBILE: ' + (G.mobileOn ? 'ON' : 'OFF') + '   ·   O  OLD SCHOOL: ' + (G.oldSchool ? 'ON' : 'OFF'), cx, VH - 74, {
-    size: 9, align: 'center', color: 'rgba(255,209,102,.6)'
+    size: 10, align: 'center', color: 'rgba(255,209,102,.7)'
   });
   txt('ARROWS MOVE  ·  SPACE FIRE  ·  1-5 WEAPON  ·  P PAUSE', cx, VH - 54, {
-    size: 9, align: 'center', color: 'rgba(159,233,255,.4)'
+    size: 10, align: 'center', color: 'rgba(159,233,255,.7)'
   });
   txt('ORIGINAL: ALEX BURT (ABURT90)  ·  BROWSER REBUILD: SNAIL3D', cx, VH - 34, {
-    size: 8.5, align: 'center', color: 'rgba(159,233,255,.28)'
+    size: 10, align: 'center', color: 'rgba(159,233,255,.55)'
   });
   if (G.hi.length) {
     txt('HIGH  ' + G.hi[0].name + '  ' + pad6(G.hi[0].score), cx, VH - 16, {
-      size: 9, align: 'center', color: 'rgba(255,209,102,.55)'
+      size: 10, align: 'center', color: 'rgba(255,209,102,.65)'
     });
   }
 }
@@ -1645,7 +1696,7 @@ function drawDiff() {
       size: 15, align: 'center', color: sel ? '#eaffff' : '#9fb6c8'
     });
   }
-  txt('1 - 5 TO SELECT  ·  ESC BACK', cx, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.45)' });
+  txt('\u2191\u2193 CHOOSE  ·  ENTER CONFIRM  ·  ESC BACK', cx, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.64)' });
 }
 
 function drawSpeed() {
@@ -1664,13 +1715,13 @@ function drawSpeed() {
       size: 15, align: 'center', color: sel ? '#fff3c4' : '#9fb6c8'
     });
   }
-  txt('1 - 5 TO LAUNCH  ·  ESC BACK', cx, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.45)' });
+  txt('\u2191\u2193 CHOOSE  ·  ENTER LAUNCH  ·  ESC BACK', cx, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.64)' });
 }
 
 function screenHead(title, sub) {
   panel(0, HUD_H + 30, VW, 96, { fill: 'rgba(6,12,22,.6)' });
   txt(title, VW / 2, HUD_H + 66, { size: 19, align: 'center', color: '#eaffff', glow: 'rgba(110,231,255,.5)' });
-  txt(sub, VW / 2, HUD_H + 92, { size: 9.5, align: 'center', color: 'rgba(159,233,255,.55)' });
+  txt(sub, VW / 2, HUD_H + 92, { size: 10.5, align: 'center', color: 'rgba(159,233,255,.72)' });
 }
 
 function drawContact() {
@@ -1686,11 +1737,11 @@ function drawContact() {
   ];
   let y = 230;
   for (const [k, v] of lines) {
-    txt(k, 56, y, { size: 10, color: 'rgba(159,233,255,.5)' });
+    txt(k, 56, y, { size: 10, color: 'rgba(159,233,255,.68)' });
     txt(v, VW - 56, y, { size: 12, align: 'right', color: '#eaffff' });
     y += 38;
   }
-  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.45)' });
+  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.64)' });
 }
 
 function drawHelp() {
@@ -1714,29 +1765,29 @@ function drawHelp() {
     y += 30;
   }
   txt('KILL FOR MONEY · SPEND IT IN THE SHOP · BOSS EVERY 5 WAVES', VW / 2, 520, {
-    size: 9.5, align: 'center', color: 'rgba(255,209,102,.75)'
+    size: 10.5, align: 'center', color: 'rgba(255,209,102,.8)'
   });
-  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.45)' });
+  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.64)' });
 }
 
 function drawScores() {
   screenHead('HIGH SCORES', 'TOP PILOTS OF THE TI-83 FRONTIER');
   const hi = G.hi;
   if (!hi.length) {
-    txt('NO SCORES YET', VW / 2, 300, { size: 13, align: 'center', color: 'rgba(159,233,255,.5)' });
+    txt('NO SCORES YET', VW / 2, 300, { size: 13, align: 'center', color: 'rgba(159,233,255,.68)' });
   }
   let y = 240;
   hi.slice(0, 8).forEach((h, i) => {
     const hot = i === 0;
-    txt(pad2(i + 1), 54, y, { size: 12, color: 'rgba(159,233,255,.45)' });
+    txt(pad2(i + 1), 54, y, { size: 12, color: 'rgba(159,233,255,.64)' });
     txt(h.name, 96, y, { size: 14, color: hot ? '#ffd166' : '#eaffff' });
-    txt('LV ' + (h.level || 1), 250, y, { size: 10, color: 'rgba(159,233,255,.45)' });
+    txt('LV ' + (h.level || 1), 250, y, { size: 10, color: 'rgba(159,233,255,.64)' });
     txt(pad6(h.score), VW - 54, y, {
       size: 14, align: 'right', color: hot ? '#ffd166' : '#9fe9ff'
     });
     y += 36;
   });
-  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.45)' });
+  txt('ENTER / ESC — BACK', VW / 2, VH - 46, { size: 10, align: 'center', color: 'rgba(159,233,255,.64)' });
 }
 
 function drawShop() {
@@ -1754,17 +1805,34 @@ function drawShop() {
     const y = top + i * 46;
     const st = shopStatus(it);
     const afford = G.money >= it.price;
-    const color = st !== 'ok' ? 'rgba(159,233,255,.35)' : (afford ? '#eaffff' : 'rgba(255,143,177,.55)');
+    const sel = G.shopSel === i;
+    if (sel) {
+      ctx.fillStyle = '#9df3ff';
+      ctx.fillRect(40, y - 25, VW - 80, 34);
+    }
+    const color = sel ? '#04070d' : (st !== 'ok' ? 'rgba(159,233,255,.35)' : (afford ? '#eaffff' : 'rgba(255,143,177,.55)'));
     txt((i + 1) + ')  ' + it.name, 52, y, { size: 12.5, color });
     const right = st === 'owned' ? 'OWNED' : st === 'max' ? 'MAX' : '$' + it.price;
     txt(right, VW - 52, y, {
       size: 12.5, align: 'right',
-      color: st !== 'ok' ? 'rgba(138,255,193,.6)' : (afford ? '#ffd166' : 'rgba(255,143,177,.7)')
+      color: sel ? '#04070d' : (st !== 'ok' ? 'rgba(138,255,193,.6)' : (afford ? '#ffd166' : 'rgba(255,143,177,.7)'))
     });
   });
 
-  txt('1 - 7 BUY  ·  ENTER LAUNCH NEXT WAVE  ·  Q SAVE + EXIT', VW / 2, VH - 40, {
-    size: 9.5, align: 'center', color: 'rgba(159,233,255,.5)'
+  // launch row (selectable, so the shop is fully keyboard/tap driven)
+  const ly = top + SHOP.length * 46;
+  if (G.shopSel === SHOP.length) {
+    ctx.fillStyle = '#8affc1';
+    ctx.fillRect(40, ly - 25, VW - 80, 34);
+  }
+  txt('\u25B6  LAUNCH WAVE ' + (G.level + 1), VW / 2, ly, {
+    size: 13, align: 'center',
+    color: G.shopSel === SHOP.length ? '#04070d' : '#8affc1',
+    glow: G.shopSel === SHOP.length ? null : 'rgba(138,255,193,.35)'
+  });
+
+  txt('\u2191\u2193 SELECT  ·  ENTER BUY / LAUNCH  ·  Q SAVE + EXIT', VW / 2, VH - 40, {
+    size: 10.5, align: 'center', color: 'rgba(159,233,255,.78)'
   });
 }
 
@@ -1785,40 +1853,64 @@ function drawPause() {
   panel(52, 190, VW - 104, 396, { corners: true });
   txt('PAUSED', VW / 2, 244, { size: 30, align: 'center', color: '#eaffff', glow: 'rgba(110,231,255,.6)' });
   txt('WAVE ' + G.level + '  ·  SCORE ' + pad6(G.score), VW / 2, 272, {
-    size: 9.5, align: 'center', color: 'rgba(159,233,255,.5)'
+    size: 10.5, align: 'center', color: 'rgba(159,233,255,.68)'
   });
 
-  for (const r of pauseRows()) {
-    txt(r.label, 80, r.y, { size: 11.5, color: r.act === 'resume' || r.act === 'save' ? '#9fe9ff' : '#cfeeff' });
+  pauseRows().forEach((r, i) => {
+    const sel = i === G.pauseSel;
+    if (sel) {
+      ctx.fillStyle = '#9df3ff';
+      ctx.fillRect(68, r.y - 21, VW - 136, 31);
+    }
+    txt(r.label, 80, r.y, {
+      size: 11.5,
+      color: sel ? '#04070d' : (r.act === 'resume' || r.act === 'save' ? '#9fe9ff' : '#cfeeff')
+    });
     if (r.value) {
       txt(r.value, VW - 80, r.y, {
         size: 11.5, align: 'right',
-        color: r.act === 'oldschool' && G.oldSchool ? '#ffd166' : '#8affc1'
+        color: sel ? '#04070d' : (r.act === 'oldschool' && G.oldSchool ? '#ffd166' : '#8affc1')
       });
     }
-  }
+  });
 
-  txt('TAP A ROW  ·  1-5 SETS DIFFICULTY LIVE', VW / 2, 568, {
-    size: 8.5, align: 'center', color: 'rgba(159,233,255,.4)'
+  txt('\u2191\u2193 SELECT  ·  ENTER / TAP  ·  1-5 SETS DIFFICULTY', VW / 2, 568, {
+    size: 10, align: 'center', color: 'rgba(159,233,255,.75)'
   });
 }
 
 function drawGameOver() {
-  ctx.fillStyle = 'rgba(3,6,12,.82)';
+  ctx.fillStyle = 'rgba(3,6,12,.86)';
   ctx.fillRect(0, 0, VW, VH);
-  txt('GAME OVER', VW / 2, 300, { size: 34, align: 'center', color: '#ff8fb1', glow: 'rgba(255,95,158,.6)' });
-  txt('SCORE', VW / 2, 356, { size: 10, align: 'center', color: 'rgba(159,233,255,.5)' });
-  txt(pad6(G.score), VW / 2, 392, { size: 30, align: 'center', color: '#eaffff' });
-  txt('WAVE ' + G.level + '  ·  $' + G.money + ' UNSPENT', VW / 2, 422, {
-    size: 11, align: 'center', color: 'rgba(159,233,255,.55)'
+  txt('GAME OVER', VW / 2, 268, { size: 34, align: 'center', color: '#ff8fb1', glow: 'rgba(255,95,158,.6)' });
+  txt('SCORE', VW / 2, 316, { size: 10, align: 'center', color: 'rgba(159,233,255,.68)' });
+  txt(pad6(G.score), VW / 2, 350, { size: 30, align: 'center', color: '#eaffff' });
+  txt('WAVE ' + G.level + '  ·  $' + G.money + ' UNSPENT', VW / 2, 380, {
+    size: 11, align: 'center', color: 'rgba(159,233,255,.72)'
   });
   if (G.hi.length) {
-    txt('BEST  ' + G.hi[0].name + '  ' + pad6(G.hi[0].score), VW / 2, 470, {
+    txt('BEST  ' + G.hi[0].name + '  ' + pad6(G.hi[0].score), VW / 2, 418, {
       size: 11, align: 'center', color: 'rgba(255,209,102,.7)'
     });
   }
-  if (Math.floor(G.time * 1.6) % 2 === 0) {
-    txt('ENTER — MAIN MENU', VW / 2, 540, { size: 12, align: 'center', color: '#9fe9ff' });
+
+  txt('RESTART?', VW / 2, 466, {
+    size: 13, align: 'center', color: '#ffd166', glow: 'rgba(255,209,102,.45)'
+  });
+
+  const btns = [
+    { y: 496, label: 'R  —  RESTART', hot: true },
+    { y: 544, label: 'ENTER  —  MAIN MENU', hot: false }
+  ];
+  for (const b of btns) {
+    ctx.fillStyle = b.hot ? 'rgba(255,209,102,.10)' : 'rgba(110,231,255,.06)';
+    ctx.fillRect(110, b.y, 260, 38);
+    ctx.strokeStyle = b.hot ? 'rgba(255,209,102,.75)' : 'rgba(110,231,255,.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(110.5, b.y + 0.5, 259, 37);
+    txt(b.label, VW / 2, b.y + 25, {
+      size: 12, align: 'center', color: b.hot ? '#ffe9b0' : '#9fe9ff'
+    });
   }
 }
 
@@ -1843,7 +1935,7 @@ function drawNameEntry() {
     ctx.strokeRect(x0 + 0.5, 312.5, bw - 1, 49);
     if (filled) txt(G.nameBuf[i], x0 + bw / 2, 348, { size: 24, align: 'center', color: '#eaffff' });
     else if (active && Math.floor(G.time * 3) % 2 === 0) {
-      ctx.fillStyle = '#6ee7ff';
+      ctx.fillStyle = '#9df3ff';
       ctx.fillRect(x0 + bw / 2 - 2, 326, 4, 24);
     }
     x0 += bw + gap;
@@ -1873,7 +1965,7 @@ function drawNameEntry() {
   });
 
   txt('TYPE OR TAP  ·  THREE LETTERS  ·  ENTER TO CONFIRM', VW / 2, VH - 26, {
-    size: 9, align: 'center', color: 'rgba(159,233,255,.45)'
+    size: 10, align: 'center', color: 'rgba(159,233,255,.64)'
   });
 }
 
@@ -1908,48 +2000,76 @@ function drawScanlines() {
    smoothing off. Everything in the game is drawn on a dark background, so the
    inversion is what sells it: dark playfield becomes pale LCD, neon becomes
    dark ink. */
-const LCD_W = 240, LCD_H = 360;
-const LCD_PAL = [[42, 46, 38], [109, 115, 100], [168, 174, 155], [205, 210, 189]];
+const LCD_W = 320, LCD_H = 480;
+// four LCD shades, dark ink -> pale paper
+const LCD_PAL = [[26, 30, 24], [116, 123, 105], [170, 176, 156], [206, 211, 190]];
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const lcdCv = document.createElement('canvas');
 lcdCv.width = LCD_W; lcdCv.height = LCD_H;
 const lcdCtx = lcdCv.getContext('2d', { willReadFrequently: true });
+const lcdPrev = new Float32Array(LCD_W * LCD_H); // brightness of the last frame, for LCD ghosting
+let lcdReady = false;
 
 function applyLCD() {
   lcdCtx.imageSmoothingEnabled = true;
   lcdCtx.drawImage(cv, 0, 0, LCD_W, LCD_H);
   const img = lcdCtx.getImageData(0, 0, LCD_W, LCD_H);
   const d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-    const v = 255 - lum;
-    const p = LCD_PAL[v < 40 ? 0 : v < 105 ? 1 : v < 175 ? 2 : 3];
-    d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
+
+  for (let y = 0; y < LCD_H; y++) {
+    const brow = (y & 3) << 2;
+    for (let x = 0; x < LCD_W; x++) {
+      const i = (y * LCD_W + x) << 2;
+      const pi = y * LCD_W + x;
+      let lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      // LCD pixels relax toward the new frame instead of snapping
+      if (lcdReady) lum = lum * 0.84 + lcdPrev[pi] * 0.16;
+      lcdPrev[pi] = lum;
+      // contrast: thin text and glows must land firmly in one shade, not between two
+      lum = clamp((lum - 128) * 1.22 + 128, 0, 255);
+      // ordered dither, gentle enough that glyph strokes stay solid
+      const v = 255 - lum + (BAYER[brow + (x & 3)] - 7.5) * 1.1;
+      const p = LCD_PAL[v < 44 ? 0 : v < 118 ? 1 : v < 190 ? 2 : 3];
+      d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
+    }
   }
+  lcdReady = true;
   lcdCtx.putImageData(img, 0, 0);
+
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(lcdCv, 0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
-  // faint pixel grid, like the LCD's dot matrix
-  ctx.globalAlpha = 0.10;
-  ctx.fillStyle = '#2a2e26';
+
+  // dot-matrix grid, kept faint so small text stays crisp
   const stepX = cw / LCD_W, stepY = ch / LCD_H;
-  if (stepX > 3) {
+  if (stepX > 2.5) {
+    ctx.globalAlpha = 0.05;
+    ctx.fillStyle = '#20241d';
     for (let x = 0; x < cw; x += stepX) ctx.fillRect(x, 0, 1, ch);
     for (let y = 0; y < ch; y += stepY) ctx.fillRect(0, y, cw, 1);
+    ctx.globalAlpha = 1;
   }
-  ctx.globalAlpha = 1;
+
+  // viewing-angle falloff toward the edges of the panel
+  const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
+  g.addColorStop(0, 'rgba(120,128,104,0)');
+  g.addColorStop(1, 'rgba(58,64,46,.32)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, cw, ch);
 }
 
 /* ============================================================================
    LOOP
    ========================================================================== */
 let last = performance.now();
+let loopErrs = 0;
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  update(dt);
-  draw();
+  // a thrown error must never kill the frame loop for good
+  try { update(dt); } catch (err) { if (loopErrs++ < 3) console.error('update', err); }
+  try { draw(); } catch (err) { if (loopErrs++ < 3) console.error('draw', err); }
   requestAnimationFrame(loop);
 }
 
