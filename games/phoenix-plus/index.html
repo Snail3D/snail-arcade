@@ -438,7 +438,7 @@ function toggleMobile() {
 }
 function toggleOldSchool() {
   G.oldSchool = !G.oldSchool;
-  if (typeof lcdReady !== 'undefined') lcdReady = false; // no ghost trail from the previous look
+  applyOldSchoolLook();
   saveSettings();
   SFX.menu();
   toast('OLD SCHOOL ' + (G.oldSchool ? 'ON' : 'OFF'), 1.1);
@@ -2009,68 +2009,41 @@ function drawScanlines() {
   ctx.fillRect(0, 0, cw, ch);
 }
 
-/* ---------- old-school TI-83 LCD filter ----------
-   Downsample the finished frame to 240x360, map luminance onto the four
-   shades of a TI-83 LCD (light paper, dark ink), then blow it back up with
-   smoothing off. Everything in the game is drawn on a dark background, so the
-   inversion is what sells it: dark playfield becomes pale LCD, neon becomes
-   dark ink. */
-const LCD_W = 320, LCD_H = 480;
-// four greys, dark -> light. No inversion: the game already reads dark
-// background / bright text, so keeping that polarity keeps small text legible.
-const LCD_PAL = [[18, 19, 18], [92, 95, 90], [168, 171, 164], [234, 236, 230]];
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+/* ---------- old-school look: slight pixelization, still legible ----------
+   Eric's rule: "I would just do a slight pixelization but keep it legible."
+   So: desaturate (free, via CSS on the canvas), downsample the finished frame
+   to half-resolution chunky pixels, and blow it back up with smoothing off.
+   No luminance quantization, no dithering, no ghosting — those are what made
+   the small text unreadable. */
 const lcdCv = document.createElement('canvas');
-lcdCv.width = LCD_W; lcdCv.height = LCD_H;
-const lcdCtx = lcdCv.getContext('2d', { willReadFrequently: true });
-const lcdPrev = new Float32Array(LCD_W * LCD_H); // brightness of the last frame, for LCD ghosting
-let lcdReady = false;
+const lcdCtx = lcdCv.getContext('2d');
+let lcdW = 0, lcdH = 0;
+
+function applyOldSchoolLook() {
+  if (typeof cv === 'undefined' || !cv) return;
+  cv.style.filter = G.oldSchool ? 'grayscale(1) contrast(1.05)' : '';
+}
 
 function applyLCD() {
-  lcdCtx.imageSmoothingEnabled = true;
-  lcdCtx.drawImage(cv, 0, 0, LCD_W, LCD_H);
-  const img = lcdCtx.getImageData(0, 0, LCD_W, LCD_H);
-  const d = img.data;
-
-  for (let y = 0; y < LCD_H; y++) {
-    const brow = (y & 3) << 2;
-    for (let x = 0; x < LCD_W; x++) {
-      const i = (y * LCD_W + x) << 2;
-      const pi = y * LCD_W + x;
-      let lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-      // LCD pixels relax toward the new frame instead of snapping
-      if (lcdReady) lum = lum * 0.90 + lcdPrev[pi] * 0.10;
-      lcdPrev[pi] = lum;
-      // mild contrast so mid-grey text still separates from the background
-      lum = clamp((lum - 128) * 1.12 + 128, 0, 255);
-      // gentle ordered dither, only where two shades meet
-      const v = lum + (BAYER[brow + (x & 3)] - 7.5) * 0.9;
-      const p = LCD_PAL[v < 34 ? 0 : v < 104 ? 1 : v < 186 ? 2 : 3];
-      d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
-    }
+  const P = 2; // device pixels per chunky pixel
+  const w = Math.max(1, Math.round(cw / P));
+  const h = Math.max(1, Math.round(ch / P));
+  if (w !== lcdW || h !== lcdH) {
+    lcdW = w; lcdH = h;
+    lcdCv.width = w; lcdCv.height = h;
   }
-  lcdReady = true;
-  lcdCtx.putImageData(img, 0, 0);
+  lcdCtx.imageSmoothingEnabled = true;
+  lcdCtx.drawImage(cv, 0, 0, w, h);
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(lcdCv, 0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
 
-  // dot-matrix grid, kept faint so small text stays crisp
-  const stepX = cw / LCD_W, stepY = ch / LCD_H;
-  if (stepX > 2.5) {
-    ctx.globalAlpha = 0.05;
-    ctx.fillStyle = '#0d0e0d';
-    for (let x = 0; x < cw; x += stepX) ctx.fillRect(x, 0, 1, ch);
-    for (let y = 0; y < ch; y += stepY) ctx.fillRect(0, y, cw, 1);
-    ctx.globalAlpha = 1;
-  }
-
-  // viewing-angle falloff toward the edges of the panel
-  const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.5, cw / 2, ch / 2, Math.max(cw, ch) * 0.78);
+  // light edge falloff; no grid, it only adds noise at this pixel size
+  const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.55, cw / 2, ch / 2, Math.max(cw, ch) * 0.8);
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(0,0,0,.22)');
+  g.addColorStop(1, 'rgba(0,0,0,.16)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, cw, ch);
 }
@@ -2102,6 +2075,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 resize();
+applyOldSchoolLook();
 SFX.init();
 SFX.startMusic();
 requestAnimationFrame(loop);
