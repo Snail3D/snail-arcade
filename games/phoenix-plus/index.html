@@ -237,8 +237,23 @@ const SFX = {
     src.connect(f); f.connect(g); g.connect(this.master);
     src.start(t); src.stop(t + dur);
   },
-  shoot() { this.tone({ type: 'square', f0: 1180, f1: 520, dur: 0.06, vol: 0.045 }); },
-  laser() { this.tone({ type: 'sawtooth', f0: 1500, f1: 900, dur: 0.05, vol: 0.028 }); },
+  shoot() {
+    // fixed pitch on purpose: a swept blip overlaps its neighbours at a
+    // different point of the ramp, which reads as random pitch drift
+    const t = this.now();
+    const lastShot = this._lastShot == null ? -1 : this._lastShot;
+    if (t - lastShot < 0.045) return;
+    this._lastShot = t;
+    this.tone({ type: 'square', f0: 990, dur: 0.045, vol: 0.035 });
+    this.noise({ dur: 0.03, cut: 3200, vol: 0.03 });
+  },
+  laser() {
+    const t = this.now();
+    const lastLaser = this._lastLaser == null ? -1 : this._lastLaser;
+    if (t - lastLaser < 0.05) return;
+    this._lastLaser = t;
+    this.tone({ type: 'sawtooth', f0: 1320, dur: 0.05, vol: 0.026 });
+  },
   hit() { this.tone({ type: 'triangle', f0: 420, f1: 260, dur: 0.05, vol: 0.06 }); },
   boom() {
     this.noise({ dur: 0.26, cut: 1600, vol: 0.16 });
@@ -2001,8 +2016,9 @@ function drawScanlines() {
    inversion is what sells it: dark playfield becomes pale LCD, neon becomes
    dark ink. */
 const LCD_W = 320, LCD_H = 480;
-// four LCD shades, dark ink -> pale paper
-const LCD_PAL = [[26, 30, 24], [116, 123, 105], [170, 176, 156], [206, 211, 190]];
+// four greys, dark -> light. No inversion: the game already reads dark
+// background / bright text, so keeping that polarity keeps small text legible.
+const LCD_PAL = [[18, 19, 18], [92, 95, 90], [168, 171, 164], [234, 236, 230]];
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const lcdCv = document.createElement('canvas');
 lcdCv.width = LCD_W; lcdCv.height = LCD_H;
@@ -2023,13 +2039,13 @@ function applyLCD() {
       const pi = y * LCD_W + x;
       let lum = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
       // LCD pixels relax toward the new frame instead of snapping
-      if (lcdReady) lum = lum * 0.84 + lcdPrev[pi] * 0.16;
+      if (lcdReady) lum = lum * 0.90 + lcdPrev[pi] * 0.10;
       lcdPrev[pi] = lum;
-      // contrast: thin text and glows must land firmly in one shade, not between two
-      lum = clamp((lum - 128) * 1.22 + 128, 0, 255);
-      // ordered dither, gentle enough that glyph strokes stay solid
-      const v = 255 - lum + (BAYER[brow + (x & 3)] - 7.5) * 1.1;
-      const p = LCD_PAL[v < 44 ? 0 : v < 118 ? 1 : v < 190 ? 2 : 3];
+      // mild contrast so mid-grey text still separates from the background
+      lum = clamp((lum - 128) * 1.12 + 128, 0, 255);
+      // gentle ordered dither, only where two shades meet
+      const v = lum + (BAYER[brow + (x & 3)] - 7.5) * 0.9;
+      const p = LCD_PAL[v < 34 ? 0 : v < 104 ? 1 : v < 186 ? 2 : 3];
       d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
     }
   }
@@ -2045,16 +2061,16 @@ function applyLCD() {
   const stepX = cw / LCD_W, stepY = ch / LCD_H;
   if (stepX > 2.5) {
     ctx.globalAlpha = 0.05;
-    ctx.fillStyle = '#20241d';
+    ctx.fillStyle = '#0d0e0d';
     for (let x = 0; x < cw; x += stepX) ctx.fillRect(x, 0, 1, ch);
     for (let y = 0; y < ch; y += stepY) ctx.fillRect(0, y, cw, 1);
     ctx.globalAlpha = 1;
   }
 
   // viewing-angle falloff toward the edges of the panel
-  const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.45, cw / 2, ch / 2, Math.max(cw, ch) * 0.75);
-  g.addColorStop(0, 'rgba(120,128,104,0)');
-  g.addColorStop(1, 'rgba(58,64,46,.32)');
+  const g = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.5, cw / 2, ch / 2, Math.max(cw, ch) * 0.78);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,.22)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, cw, ch);
 }
